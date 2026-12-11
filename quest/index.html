@@ -1,0 +1,171 @@
+<!doctype html>
+<!-- Suwayomi VR Reader bookmarked launcher page.
+     Default role: hosted inside a user's own repo - reads ./latest.json and
+     redirects to their live session. Nothing is looked up anywhere else;
+     no public directory, no cross-user discovery (privacy).
+     Optional role (explicit opt-in only, ?finder=1): a maintainer-hosted
+     page that can resolve a GitHub username to that user's published
+     session. OFF unless the URL says so. -->
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Suwayomi VR Reader</title>
+<style>
+  body {
+    font: 16px system-ui, sans-serif;
+    background: #14141c;
+    color: #eee;
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    margin: 0;
+    text-align: center;
+  }
+  main { max-width: 36rem; padding: 2rem; }
+  #url {
+    background: #22222e;
+    padding: 6px 10px;
+    border-radius: 6px;
+    word-break: break-all;
+    font-size: 1.05rem;
+  }
+  input,
+  button {
+    font: inherit;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1px solid #555;
+    background: #2a2a3a;
+    color: #eee;
+  }
+  button { cursor: pointer; }
+  .dim { color: #999; font-size: 0.9rem; }
+  .row { display: flex; gap: 8px; justify-content: center; margin: 12px 0; }
+</style>
+<main>
+  <h1>Suwayomi VR Reader</h1>
+  <p id="status">Looking for a running session…</p>
+  <div class="row" id="findrow" style="display: none">
+    <input id="who" placeholder="github username" autocapitalize="off" autocomplete="off" />
+    <button id="find">Find my session</button>
+  </div>
+  <p id="urlrow" style="display: none"><span id="url"></span></p>
+  <p id="btnrow" style="display: none">
+    <button id="copy">Copy URL</button>
+    <button id="stay">Stay here (no redirect)</button>
+  </p>
+  <p class="dim">
+    First time: run <code>tools\create-link-repo.ps1</code> on your PC, put
+    <code>publishRepo</code> in <code>config.json</code>, then type your
+    username above once — it is remembered. After that, just open this page.
+  </p>
+</main>
+<script>
+  const stay = location.hash === "#stay";
+  const USER_KEY = "vr-user";
+  let target = null;
+  let timer = null;
+
+  function show(url) {
+    target = url;
+    document.getElementById("findrow").style.display = "none";
+    document.getElementById("status").textContent = stay
+      ? "Your session (redirect disabled):"
+      : "Found your session — opening in a moment…";
+    document.getElementById("url").textContent = url;
+    document.getElementById("urlrow").style.display = "";
+    document.getElementById("btnrow").style.display = "";
+    if (!stay) {
+      let n = 4;
+      const tick = () => {
+        if (n <= 0) return location.replace(target);
+        document.getElementById("status").textContent =
+          `Found your session — opening in ${n}…`;
+        n--;
+        timer = setTimeout(tick, 1000);
+      };
+      tick();
+    }
+  }
+
+  // Finder mode is OFF unless explicitly opted in (?finder=1): by default
+  // this page only ever reads its OWN repo's latest.json - no cross-user
+  // lookups, no public directory.
+  const FINDER = /(^|[?&])finder=1/.test(location.search);
+
+  // candidate locations: same-repo (private bookmark) first; only in finder
+  // mode, the user's public repo lookups are appended
+  function candidates(who) {
+    const list = [];
+    if (FINDER && who) {
+      list.push(`https://${who}.github.io/vr-session/latest.json`);
+      for (const br of ["main", "master", "gh-pages"]) {
+        list.push(`https://raw.githubusercontent.com/${who}/vr-session/${br}/latest.json`);
+      }
+    }
+    list.push("./latest.json", "./session.txt");
+    return list;
+  }
+
+  async function lookup(who) {
+    for (const u of candidates(who)) {
+      try {
+        const r = await fetch(u, { cache: "no-store" });
+        if (!r.ok) continue;
+        const text = await r.text();
+        let url = text;
+        try {
+          const j = JSON.parse(text);
+          url = j && j.url ? j.url : "";
+        } catch {}
+        url = String(url).trim();
+        if (/^https?:\/\//.test(url)) return url;
+      } catch {}
+    }
+    return null;
+  }
+
+  if (FINDER) document.getElementById("findrow").style.display = "";
+
+  document.getElementById("find").onclick = async () => {
+    const who = document.getElementById("who").value.trim().replace(/[^A-Za-z0-9-]/g, "");
+    if (!who) return;
+    localStorage.setItem(USER_KEY, who);
+    document.getElementById("status").textContent = `Looking up "${who}"…`;
+    const url = await lookup(who);
+    if (url) show(url);
+    else
+      document.getElementById("status").textContent =
+        `No live session published by "${who}". Start launch-quest.bat on their PC, then retry.`;
+  };
+
+  document.getElementById("copy").onclick = async () => {
+    if (!target) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      document.getElementById("copy").textContent = "Copied!";
+    } catch {
+      document.getElementById("copy").textContent = "Select & copy above";
+    }
+  };
+  document.getElementById("stay").onclick = () => {
+    clearTimeout(timer);
+    location.hash = "#stay";
+    location.reload();
+  };
+
+  // boot: same-repo latest.json; in finder mode also try the remembered
+  // username
+  (async () => {
+    const remembered = FINDER ? localStorage.getItem(USER_KEY) || "" : "";
+    const url = await lookup(remembered);
+    if (url) {
+      show(url);
+      return;
+    }
+    if (remembered) {
+      document.getElementById("who").value = remembered;
+      document.getElementById("status").textContent =
+        `No live session for "${remembered}" right now.`;
+    }
+  })();
+</script>
